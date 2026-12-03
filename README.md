@@ -6,10 +6,12 @@ It adds an optional fourth parameter to the downzip method. That parameter is an
 following:
 - fetchInit: An async/sync function returning the init object to be used with the fetch operation used for the download
     of individual files added to the zip archive
-- responseHeaders: An object of headers to use in the zip response. This overrides/adds to the headers that downzip
+- responseHeaders: An object of headers to use in the download response. This overrides/adds to the headers that downzip
     sends automatically. For example, setting this to { 'content-type': 'application/zip' } will result in the response
     containing a content-type header of 'application/zip' (the default is 'application/octet-stream'), with the
     content-disposition and content-length headers remaining as downzip determines.
+- downloadSingleFile: When true and exactly one file is provided, download its original contents instead of a zip archive.
+    This is disabled by default, so single-file downloads continue to produce a zip; multiple files always produce a zip.
 - onProgress: A callback that takes a progress object of the form { id, file, progFile, progFileset, progTotal, done }
 - onError: A callback that takes an error object of the form { id, file, error }
 
@@ -92,6 +94,20 @@ const downloadUrl = await downZip.downzip(
 )
 
 ```
+
+Single-file downloads produce a ZIP by default. To download the original file bytes instead, enable
+`downloadSingleFile` and pass exactly one file. The downloaded filename is taken from `files[0].name`, not
+`zipFileName`:
+
+```js
+const downloadUrl = await downZip.downzip(
+    downloadId,
+    zipFileName,
+    [files[0]],
+    { downloadSingleFile: true }
+)
+```
+
 ```
 // Start download when user clicks the link
 <a href={downloadUrl}>Click to start downloading!</a>

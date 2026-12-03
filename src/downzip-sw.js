@@ -65,19 +65,24 @@ const reportError = (id, file, err) => {
 const initialize = (data, comms) => {
     Utils.log(`Initialize called: ${JSON.stringify(data)}`)
     const {id, files, name, responseHeaders} = data
+    const downloadSingleFile = data.downloadSingleFile === true && files.length === 1
 
-    // Decide whether to use zip64
-    const totalSizeBig = ZipUtils.calculateSize(files)
-    Utils.log(`Total estimated file size: ${totalSizeBig}`)
-    const zip64 = (totalSizeBig >= BigInt('0xFFFFFFFF'))
-
-    // Start new Zip object and add to the map
     zipMap[id] = {
         files,
         name,
         responseHeaders,
-        zip: new Zip(zip64),
-        sizeBig: totalSizeBig
+        downloadSingleFile
+    }
+
+    if (!downloadSingleFile) {
+        // Decide whether to use zip64
+        const totalSizeBig = ZipUtils.calculateSize(files)
+        Utils.log(`Total estimated file size: ${totalSizeBig}`)
+        const zip64 = (totalSizeBig >= BigInt('0xFFFFFFFF'))
+
+        // Start new Zip object and add it to the task
+        zipMap[id].zip = new Zip(zip64)
+        zipMap[id].sizeBig = totalSizeBig
     }
 
     // Acknowledge reception and create other communications channels
@@ -94,6 +99,114 @@ const initialize = (data, comms) => {
 // TODO: Only send tick while actually downloading
 const tick = () => {
     Utils.log(`Tock`)
+}
+
+const streamSingleFile = async (id, file, task, progTotal) => {
+    let progFile = 0
+    let reader
+    let terminalReported = false
+    let cancelled = false
+
+    const reportDone = () => {
+        if (!terminalReported) {
+            terminalReported = true
+            reportProgress(id, file, progFile, progFile, progTotal, true)
+        }
+    }
+
+    const cancelReader = async reason => {
+        cancelled = true
+        if (!reader) {
+            return
+        }
+
+        const activeReader = reader
+        reader = null
+        try {
+            await activeReader.cancel(reason)
+        } catch (e) {}
+        try {
+            activeReader.releaseLock()
+        } catch (e) {}
+    }
+
+    try {
+        reportProgress(id, file, progFile, progFile, progTotal, false)
+        const fetchInit = await getFetchInit()
+        const response = await fetch(file.downloadUrl, fetchInit)
+
+        if (!response.ok) {
+            try {
+                await response.body?.cancel()
+            } catch (e) {}
+            throw new Error(`${response.status} ${response.statusText}`)
+        }
+        if (!response.body) {
+            throw new Error('The download response has no body')
+        }
+
+        reader = response.body.getReader()
+
+        const fileName = String(file.name ?? 'download').replace(/[\u0000-\u001F\u007F]/g, '')
+        const fallbackFileName = fileName
+            .replace(/[^\x20-\x7E]/g, '_')
+            .replace(/["\\]/g, '\\$&')
+        const encodedFileName = encodeURIComponent(fileName)
+            .replace(/[!'()*]/g, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)
+        const headers = {
+            'Content-Type': 'application/octet-stream',
+            'Content-Disposition': `attachment; filename="${fallbackFileName}"; filename*=UTF-8''${encodedFileName}`
+        }
+        const declaredSize = file.size
+        if ((typeof declaredSize === 'number' && Number.isSafeInteger(declaredSize) && declaredSize >= 0) ||
+            (typeof declaredSize === 'string' && /^\d+$/.test(declaredSize.trim()))) {
+            headers['Content-Length'] = String(declaredSize).trim()
+        }
+
+        const outputStream = new ReadableStream({
+            async pull(controller) {
+                const activeReader = reader
+                try {
+                    const {done, value} = await activeReader.read()
+                    if (cancelled) {
+                        return
+                    }
+                    if (done) {
+                        reportDone()
+                        controller.close()
+                        reader = null
+                        activeReader.releaseLock()
+                        return
+                    }
+
+                    progFile += value.byteLength
+                    reportProgress(id, file, progFile, progFile, progTotal, false)
+                    controller.enqueue(value)
+                } catch (e) {
+                    if (cancelled) {
+                        return
+                    }
+                    reportError(id, file, e)
+                    reportDone()
+                    await cancelReader(e)
+                    controller.error(e)
+                }
+            },
+            async cancel(reason) {
+                await cancelReader(reason)
+                reportDone()
+            }
+        })
+
+        return new Response(outputStream, {
+            headers: new Headers(Utils.mergeHeaders(headers, task.responseHeaders))
+        })
+    } catch (e) {
+        reportError(id, file, e)
+        reportDone()
+        await cancelReader(e)
+        throw e
+    }
 }
 
 
@@ -118,18 +231,24 @@ self.addEventListener('fetch', async (event) => {
         const id = lastPart.replace('download-', '')
         Utils.log(`Fetch called for download id: ${id}`)
 
-        // Setup progress tracking variables
-        let progFile = 0
-        let progFileset = 0
-        let file = zipMap[id].files?.[0]
-        let reader
-        const progTotal = zipMap[id].files.reduce((sum, f) => sum + parseInt(f.size, 10), 0)
-
         // Check if initialized
         if(!zipMap[id]){
             Utils.error(`No zip initialized for id: ${id}`)
             return
         }
+
+        const task = zipMap[id]
+        let file = task.files?.[0]
+        const progTotal = task.files.reduce((sum, f) => sum + parseInt(f.size, 10), 0)
+        if (task.downloadSingleFile) {
+            event.respondWith(streamSingleFile(id, file, task, progTotal))
+            return
+        }
+
+        // Setup progress tracking variables
+        let progFile = 0
+        let progFileset = 0
+        let reader
 
         try {
             // Respond with the zip outputStream

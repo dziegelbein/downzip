@@ -88,6 +88,7 @@ class DownZip {
     //     sends automatically. For example, setting this to { 'content-type': 'application/zip' } will result in the response
     //     containing a content-type header of 'application/zip' (the default is 'application/octet-stream'), with the
     //     content-disposition and content-length headers remaining as downzip determines.
+    //   downloadSingleFile: When true and exactly one file is provided, download its raw contents instead of a zip archive.
     //   onProgress: A callback that takes a progress object of the form { id, file, progFile, progFileset, progTotal, done }
     //   onError: A callback that takes an error object of the form { id, file, error }
     async downzip(id, name, files, options = {}){
@@ -142,7 +143,8 @@ class DownZip {
                 id,
                 files,
                 name,
-                responseHeaders: options.responseHeaders
+                responseHeaders: options.responseHeaders,
+                downloadSingleFile: options.downloadSingleFile === true
             }, comms)
 
             // Start timeout timer
