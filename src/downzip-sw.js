@@ -130,19 +130,15 @@ const streamSingleFile = async (id, file, task, progTotal) => {
         } catch (e) {}
     }
 
+    let progressCounter = 0
+
     try {
         reportProgress(id, file, progFile, progFile, progTotal, false)
         const fetchInit = await getFetchInit()
         const response = await fetch(file.downloadUrl, fetchInit)
 
         if (!response.ok) {
-            try {
-                await response.body?.cancel()
-            } catch (e) {}
-            throw new Error(`${response.status} ${response.statusText}`)
-        }
-        if (!response.body) {
-            throw new Error('The download response has no body')
+            reportError(id, file, new Error(`${response.status} ${response.statusText}`))
         }
 
         reader = response.body.getReader()
@@ -180,8 +176,14 @@ const streamSingleFile = async (id, file, task, progTotal) => {
                     }
 
                     progFile += value.byteLength
-                    reportProgress(id, file, progFile, progFile, progTotal, false)
                     controller.enqueue(value)
+
+                    // Limit the number of progress reports to once per one percent of progress.
+                    // Too many such reports can get backed up and lag behind the actual progress.
+                    if (Math.trunc(progFile / progTotal * 100) > progressCounter) {
+                        progressCounter = Math.trunc(progFile / progTotal * 100)
+                        reportProgress(id, file, progFile, progFile, progTotal, false)
+                    }
                 } catch (e) {
                     if (cancelled) {
                         return
@@ -202,10 +204,10 @@ const streamSingleFile = async (id, file, task, progTotal) => {
             headers: new Headers(Utils.mergeHeaders(headers, task.responseHeaders))
         })
     } catch (e) {
+        console.error('***DBZ downzip error:', e)
         reportError(id, file, e)
         reportDone()
         await cancelReader(e)
-        throw e
     }
 }
 
@@ -249,6 +251,7 @@ self.addEventListener('fetch', async (event) => {
         let progFile = 0
         let progFileset = 0
         let reader
+        let progressCounter = 0
 
         try {
             // Respond with the zip outputStream
@@ -296,7 +299,13 @@ self.addEventListener('fetch', async (event) => {
                         zipMap[id].zip.appendData(value)
                         progFile += value.length 
                         progFileset += value.length
-                        reportProgress(id, file, progFile, progFileset, progTotal, false)
+
+                        // Limit the number of progress reports to once per one percent of progress.
+                        // Too many such reports can get backed up and lag behind the actual progress.
+                        if (Math.trunc(progFileset / progTotal * 100) > progressCounter) {
+                            progressCounter = Math.trunc(progFileset / progTotal * 100)
+                            reportProgress(id, file, progFile, progFileset, progTotal, false)
+                        }
                     }
                 }  
                 

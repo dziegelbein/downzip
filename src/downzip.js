@@ -51,6 +51,13 @@ class DownZip {
         this.worker = null
     }
 
+    get featureMap() {
+        return {
+            progressReporting: true,
+            downloadSingleFile: true
+        }
+    }
+
     async register(options = {}) {
         // Allow passing mapScriptUrl to service-worker-loader
         const defaultMapScriptUrl = scriptUrl => scriptUrl
@@ -82,14 +89,17 @@ class DownZip {
 
     // Files array is in the following format: [{name: '', downloadUrl: '', size: 0, options = {}}, ...]
     // Available options: 
-    //   fetchInit: An async/sync function returning the init object to be used with the fetch operation used for each individual
-    //     file added to the zip archive.
-    //   responseHeaders: An object of headers to use in the zip response. This overrides/adds to the headers that downzip
-    //     sends automatically. For example, setting this to { 'content-type': 'application/zip' } will result in the response
-    //     containing a content-type header of 'application/zip' (the default is 'application/octet-stream'), with the
-    //     content-disposition and content-length headers remaining as downzip determines.
-    //   downloadSingleFile: When true and exactly one file is provided, download its raw contents instead of a zip archive.
-    //   onProgress: A callback that takes a progress object of the form { id, file, progFile, progFileset, progTotal, done }
+    //   fetchInit: An async/sync function returning the init object to be used with the fetch operation used for each
+    //     individual file added to the zip archive.
+    //   responseHeaders: An object of headers to use in the zip response. This overrides/adds to the headers that
+    //     downzip sends automatically. For example, setting this to { 'content-type': 'application/zip' } will result
+    //     in the response containing a content-type header of 'application/zip' (the default is
+    //     'application/octet-stream'), with the content-disposition and content-length headers remaining as downzip
+    //     determines.
+    //   downloadSingleFile: When true and exactly one file is provided, download its raw contents instead of a zip
+    //     archive.
+    //   onProgress: A callback that takes a progress object of the form { id, file, progFile, progFileset, progTotal,
+    //     done }
     //   onError: A callback that takes an error object of the form { id, file, error }
     async downzip(id, name, files, options = {}){
         const fetchInitChannel = createBroadcastChannel('DOWNZIP_FETCH_INIT')
