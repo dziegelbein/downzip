@@ -32,7 +32,6 @@ class WorkerUtils {
           o[key] = v;
           return o
         }, { ...target }) // start with a shallow copy
-        return ro
       }
 }
 
